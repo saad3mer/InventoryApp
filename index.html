@@ -188,6 +188,10 @@ body.toasting .fab{opacity:0;transform:scale(.85);pointer-events:none}
   height:52px;padding:0 14px;border-radius:12px;border:1.5px solid var(--line-strong);
   background:var(--surface-2);color:var(--ink);font-size:16px;font-weight:600;width:100%;
 }
+.field select{
+  height:52px;padding:0 12px;border-radius:12px;border:1.5px solid var(--line-strong);
+  background:var(--surface-2);color:var(--ink);font-size:16px;font-weight:600;width:100%;
+}
 .field input::placeholder{color:var(--muted);font-weight:500}
 .field input:focus{outline:none;border-color:var(--ink);background:var(--surface);box-shadow:0 0 0 3px rgba(0,0,0,.06)}
 .field.invalid input{border-color:var(--ink);background:var(--surface-3)}
@@ -386,8 +390,16 @@ table.ps-table tr{break-inside:avoid}
         </div>
         <div class="field" id="fPrice">
           <label for="inPrice">سعر الوحدة (جنيه)</label>
-          <input id="inPrice" type="number" inputmode="decimal" min="0" step="0.01" placeholder="500" enterkeyhint="done">
+          <input id="inPrice" type="number" inputmode="decimal" min="0" step="0.01" placeholder="سيبها فاضية لو مش معروف" enterkeyhint="next">
           <span class="err">سعر الوحدة غير صحيح</span>
+        </div>
+        <div class="field" id="fStatus">
+          <label for="inStatus">حالة الصنف</label>
+          <select id="inStatus">
+            <option value="مستعمل">مستعمل</option>
+            <option value="جديد">جديد</option>
+            <option value="قديم وجديد">قديم وجديد</option>
+          </select>
         </div>
         <div class="calc"><span>إجمالي الصنف</span><b id="calcTotal">٠ جنيه</b></div>
       </div>
@@ -483,11 +495,12 @@ var view='items', query='', editingId=null, storageOK=true, toastTimer=null;
 var nf0=new Intl.NumberFormat('ar-EG',{maximumFractionDigits:0});
 var nf2=new Intl.NumberFormat('ar-EG',{minimumFractionDigits:2,maximumFractionDigits:2});
 function int(v){return nf0.format(Number(v)||0)}
-function money(v){return nf2.format(Number(v)||0)}
+function money(v){if(v==null||v===''||!isFinite(Number(v)))return '';return nf2.format(Number(v))}
 function ref(v){var t=String(v==null?'':v).trim();return /^[0-9]+$/.test(t)?int(Number(t)):esc(v)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function normText(s){return String(s==null?'':s).toLowerCase().replace(/[\u064B-\u0652\u0670\u06D6-\u06ED]/g,'').replace(/[\u0623\u0625\u0622]/g,'\u0627').replace(/\u0649/g,'\u064A').replace(/\u0629/g,'\u0647').trim()}
-function totalOf(x){return (Number(x.quantity)||0)*(Number(x.price)||0)}
+function hasPrice(x){return !!x&&x.price!=null&&x.price!==''&&isFinite(Number(x.price))}
+function totalOf(x){return hasPrice(x)?(Number(x.quantity)||0)*Number(x.price):null}
 function uid(){return (window.crypto&&crypto.randomUUID)?crypto.randomUUID():'id-'+Date.now()+'-'+Math.random().toString(36).slice(2,8)}
 function clean(x){
   return {
@@ -495,9 +508,10 @@ function clean(x){
     page:String((x&&x.page)!=null?x.page:''),
     name:String((x&&x.name)!=null?x.name:''),
     quantity:Number(x&&x.quantity)||0,
-    price:Number(x&&x.price)||0,
+    price:(x&&x.price!=null&&x.price!==''&&isFinite(Number(x.price)))?Number(x.price):null,
     unit:String((x&&x.unit)||'عدد'),
     ruler:String((x&&x.ruler)!=null?x.ruler:''),
+    status:String((x&&x.status)||'مستعمل'),
     archivedAt:(x&&x.archivedAt)||null
   };
 }
@@ -550,7 +564,9 @@ function subTxt(x,extra){
   var parts=[];
   if(x.page) parts.push('صفحة '+ref(x.page));
   if(extra) parts.push(extra);
-  return parts.join(' · ')+'<span class="only-narrow">'+(parts.length?' · ':'')+money(x.price)+' جنيه</span>';
+  if(x.status&&x.status!=='مستعمل') parts.push('<b>'+esc(x.status)+'</b>');
+  var tail=hasPrice(x)?'<span class="only-narrow">'+(parts.length?' · ':'')+money(x.price)+' جنيه</span>':'';
+  return parts.join(' · ')+tail;
 }
 function itemRow(x,i){
   var q=Number(x.quantity)||0;
@@ -640,6 +656,7 @@ function openSheet(id){
   $('inPrice').value=x?x.price:'';
   $('inUnit').value=x?(x.unit||'عدد'):'عدد';
   $('inRuler').value=x?(x.ruler||String(state.items.indexOf(x)+1)):String(state.items.length+1);
+  $('inStatus').value=x?(x.status||'مستعمل'):'مستعمل';
   updateCalc();
   lastFocus=document.activeElement;
   $('overlay').classList.add('open');
@@ -653,8 +670,8 @@ function closeSheet(){
   if(lastFocus&&lastFocus.focus) try{ lastFocus.focus(); }catch(e){}
 }
 function updateCalc(){
-  var q=Number($('inQty').value)||0, p=Number($('inPrice').value)||0;
-  $('calcTotal').textContent=money(q*p)+' جنيه';
+  var q=Number($('inQty').value)||0, raw=$('inPrice').value.trim();
+  $('calcTotal').textContent=(raw==='')?'—':money(q*(Number(raw)||0))+' جنيه';
 }
 function validate(){
   clearErrors();
@@ -663,21 +680,21 @@ function validate(){
   var qRaw=$('inQty').value.trim(), pRaw=$('inPrice').value.trim();
   var q=Number(qRaw), p=Number(pRaw);
   if(!name){ markError('fName',true); ok=false; first=first||'inName'; }
-  if(!page){ markError('fPage',true); ok=false; first=first||'inPage'; }
   if(qRaw===''||!isFinite(q)||!Number.isInteger(q)||q<0){ markError('fQty',true); ok=false; first=first||'inQty'; }
-  if(pRaw===''||!isFinite(p)||p<0){ markError('fPrice',true); ok=false; first=first||'inPrice'; }
+  if(pRaw!==''&&(!isFinite(p)||p<0)){ markError('fPrice',true); ok=false; first=first||'inPrice'; }
   if(!ok&&first) $(first).focus();
-  return ok?{name:name,page:page,quantity:q,price:p,unit:$('inUnit').value.trim()||'عدد',ruler:$('inRuler').value.trim()}:null;
+  return ok?{name:name,page:page,quantity:q,price:(pRaw===''?null:p),unit:$('inUnit').value.trim()||'عدد',
+             ruler:$('inRuler').value.trim(),status:$('inStatus').value}:null;
 }
 function saveItem(){
   var data=validate();
   if(!data){ toast('كمّل البيانات الصح الأول'); return; }
   if(editingId){
     var x=state.items.filter(function(i){return i.id===editingId})[0];
-    if(x){ x.name=data.name; x.page=data.page; x.quantity=data.quantity; x.price=data.price; x.unit=data.unit; x.ruler=data.ruler; }
+    if(x){ x.name=data.name; x.page=data.page; x.quantity=data.quantity; x.price=data.price; x.unit=data.unit; x.ruler=data.ruler; x.status=data.status; }
     persist(); render(); closeSheet(); toast('تم حفظ التعديلات');
   } else {
-    state.items.push(clean({page:data.page,name:data.name,quantity:data.quantity,price:data.price,unit:data.unit,ruler:data.ruler}));
+    state.items.push(clean({page:data.page,name:data.name,quantity:data.quantity,price:data.price,unit:data.unit,ruler:data.ruler,status:data.status}));
     persist(); render(); closeSheet();
     toast('تمت إضافة «'+data.name+'»');
   }
@@ -738,7 +755,7 @@ function buildPrint(){
       var n=pg.start+k+1;
       return '<tr><td>'+int(n)+'</td><td>'+ref(x.ruler||String(n))+'</td>'+
         '<td class="name">'+esc(x.name)+'</td><td>'+esc(x.unit||'عدد')+'</td>'+
-        '<td>'+int(x.quantity)+'</td><td>مستعمل</td><td>'+int(x.quantity)+'</td><td>مستعمل</td>'+
+        '<td>'+int(x.quantity)+'</td><td>'+esc(x.status||'مستعمل')+'</td><td>'+int(x.quantity)+'</td><td>'+esc(x.status||'مستعمل')+'</td>'+
         '<td></td><td></td><td>'+money(x.price)+'</td><td>'+money(totalOf(x))+'</td></tr>';
     }).join('');
     return '<div class="ps-page">'+
@@ -795,8 +812,8 @@ var pendingRestore=null;
 function backupPayload(){
   return {app:'almakhzan',version:1,exportedAt:new Date().toISOString(),
           settings:cleanSettings(state.settings),
-          items:state.items.map(function(x){return {id:x.id,page:x.page,name:x.name,quantity:x.quantity,price:x.price,unit:x.unit,ruler:x.ruler}}),
-          archived:state.archived.map(function(x){return {id:x.id,page:x.page,name:x.name,quantity:x.quantity,price:x.price,unit:x.unit,ruler:x.ruler,archivedAt:x.archivedAt}})};
+          items:state.items.map(function(x){return {id:x.id,page:x.page,name:x.name,quantity:x.quantity,price:x.price,unit:x.unit,ruler:x.ruler,status:x.status}}),
+          archived:state.archived.map(function(x){return {id:x.id,page:x.page,name:x.name,quantity:x.quantity,price:x.price,unit:x.unit,ruler:x.ruler,status:x.status,archivedAt:x.archivedAt}})};
 }
 function openBackup(){
   pendingRestore=null;
